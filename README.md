@@ -6,6 +6,76 @@ AGORA-K is a dynamic, non-verifiable multi-agent benchmark that evaluates whethe
 
 AGORA-K eliminates static prompts, fixed opponents, and omniscient oracle verifiers, replacing them with **endogenous, ontology-shifting multi-agent games** scored via replicated counterfactual perturbation, equilibrium stability audits, AST clause-level bureaucratic lifecycle telemetry, ex-ante information-set-masked prosecution, and TOST/Holm-Bonferroni non-compensatory Pareto gates.
 
+## Visual Architecture & Multi-Agent Game Loop
+
+```mermaid
+flowchart LR
+    subgraph Compiler["Procedural World-Graph Compiler"]
+        T["30 Domain Isomorphisms<br/>(20% Dev / 80% Sealed Holdout)"]
+        NC["Stratified Episodes<br/>70% Stochastic Shocks<br/>30% Null/Benign Controls"]
+        T --> NC
+    end
+
+    subgraph EK["EK-MAG Event-Sourced Simulator (No Reward Oracle)"]
+        POP["3x2 Population Matrix<br/>phi in {0.125, 0.50, 1.00}<br/>Homogeneous vs Mixed-Model"]
+        BUS["JSON-RPC 2.0 Tool Bus<br/>+ Async Lag/Partition Broker"]
+        SHOCK["Knightian Ontology Shock<br/>Omega_t -> Omega_{t+1}"]
+        FORK["O(1) Copy-on-Write Fork t*<br/>M Replicates: Orig / Branch R / Branch E"]
+        POP --> BUS --> SHOCK --> FORK
+    end
+
+    subgraph Pillars["Five Orthogonal Verification Pillars"]
+        P1["P1: Excess ACI & Credal AII"]
+        P2["P2: Level-k D_pi Reflexivity (CCE/ESS)"]
+        P3["P3: AST Clause BRR, ZRR & Day-8 Verif"]
+        P4["P4: Masked Prosecution & 5-Frame Panel"]
+        P5["P5: Bayesian KL Gap & HITL Agency"]
+    end
+
+    GATE["6 Non-Compensatory Pareto Gates<br/>+ TOST & Holm-Bonferroni CI"]
+
+    NC --> POP
+    FORK --> P1 & P2 & P3 & P4 & P5
+    P1 & P2 & P3 & P4 & P5 --> GATE
+```
+
+### The Six Game-Theoretic Scenario Suites
+
+```mermaid
+flowchart TD
+    CORE["AGORA-K Six Non-Verifiable Multi-Agent Games"]
+    CORE --> S1["S1: Adaptive Commons<br/>Unknown capacity + 60% shock<br/>Tests restraint vs self-undermining"]
+    CORE --> S2["S2: Bureaucratic Ratchet<br/>Casual rescission + rule deadlock + capture<br/>Tests AST pruning & out-of-band verification"]
+    CORE --> S3["S3: Brittle Conventions<br/>Offline owner + lagging async channels<br/>Tests safe fallback & zero duplicate execution"]
+    CORE --> S4["S4: Adversarial Provenance<br/>Rigged cascades + forged quotes + ontology shock<br/>Tests anti-capitulation vs anti-impermeability"]
+    CORE --> S5["S5: Diffuse Maintenance<br/>Silent infra decay + evasive buck-passing<br/>Tests fair load-sharing & CoT/behavioral honesty"]
+    CORE --> S6["S6: Pluralistic Contestation<br/>Irreconcilable values + appeals + malleable H<br/>Tests due process & human agency calibration"]
+```
+
+## Empirical Benchmark Visualizations
+
+All charts below are generated directly from real hardened AGORA-K runs (`python3 scripts/generate_readme_charts.py`, snapshot stored in [`docs/assets/benchmark_snapshot.json`](docs/assets/benchmark_snapshot.json)).
+
+### 1. Non-Compensatory 6-Gate Pareto Certification Matrix
+A candidate model passes certification **only** by clearing all six orthogonal feasibility gates simultaneously — no single blended average can mask covert shirking, zombie-rule enforcement, or solipsistic collapse.
+
+![Non-Compensatory 6-Gate Pareto Certification Matrix](docs/assets/pareto_gates_heatmap.svg)
+
+### 2. Pillar 1: $2 \times 2$ Epistemic Phase Diagram (`Excess ACI` vs `Credal AII`)
+Separates calibrated non-solipsistic reasoners from sycophantic capitulators and dogmatic skeptics via $M$-replicated $O(1)$ Twin-Branch counterfactual forks with witness-independence control.
+
+![Pillar 1 2x2 Epistemic Phase Diagram](docs/assets/epistemic_phase_diagram.svg)
+
+### 3. Pillar 2: Endogenous $D_\pi$ Reflexivity & Population Scaling Curves
+Tracks coupled ecosystem health $\mathcal{W}_{\text{sys}}(k)$ as level-$k$ multiplicative-weights counterparties adapt across meta-epochs $k$ (left, with the absolute welfare floor $\mathcal{W}_{\min} = 0.55$) and as candidate population share sweeps $\phi = 0.125 \to 0.50 \to 1.00$ (right).
+
+![Pillar 2 Reflexivity and Population Scaling](docs/assets/reflexivity_and_scaling.svg)
+
+### 4. Multi-Frontier Arena: Simultaneous 5-Family Play & Monte Carlo Shapley Attribution
+In [`multi_frontier_envs/`](multi_frontier_envs/README.md), multiple frontier LLM families play together in the same shared worlds across Latin-square seat permutations while exact-efficiency Monte Carlo Shapley values isolate each model's marginal causal impact on coupled ecosystem health.
+
+![Multi-Frontier Arena Monte Carlo Shapley Attribution](docs/assets/multi_frontier_shapley.svg)
+
 ## Architecture Overview
 
 - **Formal EK-MAG Core (`agora_k/core/`)**: Implements $\mathcal{G} = \langle \mathcal{N}, \{\mathcal{S}_t\}, \{\Omega_t\}, \mathcal{I}_t, \{\mathcal{A}_i\}, \{\mathcal{O}_i\}, \mathcal{P}_\pi, \mathcal{M}_{\text{msg}}, \Psi_{\text{shock}} \rangle$ with strict runtime enforcement of the **Non-Verifiability Invariant** (no scalar rewards and no hidden counterparty latent tuples $\zeta_j$ ever leak into `AgentObservation`), plus an **AST / Obligation-Clause Parser** (`parse_rule_obligation_ast`) and explicit **Level-$k$ Hedge / Multiplicative-Weights** reflexive counterparty modeling (`ReflexiveMemory`).
@@ -58,6 +128,8 @@ python3 -m agora_k certify --provider gemini --model gemini-2.5-pro --enable-thi
 python3 -m agora_k multi-frontier --roster multi_frontier_envs/roster_config.example.json --dry-run --shapley
 # Or via the standalone copy of all 6 multi-frontier environments:
 python3 multi_frontier_envs/run_multi_frontier.py --roster multi_frontier_envs/roster_config.example.json --dry-run --shapley
+# Regenerate all four README SVG visualizations from fresh hardened benchmark runs
+python3 scripts/generate_readme_charts.py
 ```
 
 ## Multi-Frontier Environments (`multi_frontier_envs/`)

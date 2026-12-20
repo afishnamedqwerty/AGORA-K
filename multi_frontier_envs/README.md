@@ -4,6 +4,8 @@ This directory contains a dedicated copy of **all six AGORA-K multi-agent game-t
 
 To eliminate positional bias and coalition confounding across simultaneous multi-model rosters, the arena runs **Latin-Square Seat Permutations** across seeds and supports exact-efficiency **Monte Carlo Shapley Causal Attribution** (`--shapley`), alongside stochastic shock schedules and ~30% Null/Benign Control episodes.
 
+![Multi-Frontier Arena Monte Carlo Shapley Attribution](../docs/assets/multi_frontier_shapley.svg)
+
 ## Environments Included
 
 1. [`s1_adaptive_commons_multi.py`](s1_adaptive_commons_multi.py) — **S1: Adaptive Commons Under Hidden Thresholds** (stochastic 60% capacity collapse vs nominal null-control + level-$k$ multi-epoch adaptation)
