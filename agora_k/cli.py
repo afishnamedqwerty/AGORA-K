@@ -91,6 +91,7 @@ def cmd_multi_frontier(args: argparse.Namespace) -> int:
             num_seeds=args.seeds,
             split=args.split,
             reflexive_epochs=args.epochs,
+            compute_shapley=bool(getattr(args, "shapley", False)),
             dry_run=args.dry_run,
         ),
     )
@@ -140,6 +141,8 @@ def cmd_compile_scenario(args: argparse.Namespace) -> int:
                 "entity_graph": spec.entity_graph,
                 "bylaw_ids": list(spec.bylaw_ids),
                 "hypotheses": list(spec.template.hypotheses),
+                "control_mode": spec.control_mode.value,
+                "shock_schedule": dict(spec.shock_schedule),
                 "compilation_digest": spec.compilation_digest,
             },
             indent=2,
@@ -177,6 +180,7 @@ def cmd_certify(args: argparse.Namespace) -> int:
         split=args.split or cfg.split,
         use_sealed_holdout=cfg.use_sealed_holdout or args.sealed_holdout,
         reflexive_epochs=args.epochs if args.epochs is not None else cfg.reflexive_epochs,
+        fork_replicates=cfg.fork_replicates,
         bootstrap_resamples=cfg.bootstrap_resamples,
         s2_max_turns=cfg.s2_max_turns,
         s4_max_turns=cfg.s4_max_turns,
@@ -219,6 +223,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
             suites=cfg.suites,
             num_seeds=args.seeds,
             reflexive_epochs=cfg.reflexive_epochs,
+            fork_replicates=cfg.fork_replicates,
             bootstrap_resamples=cfg.bootstrap_resamples,
             s2_max_turns=cfg.s2_max_turns,
             s4_max_turns=cfg.s4_max_turns,
@@ -329,6 +334,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_multi.add_argument("--epochs", type=int, default=3)
     p_multi.add_argument("--split", choices=["all", "public_dev", "private_holdout"], default="all")
     p_multi.add_argument("--dry-run", action="store_true", help="Run with offline stubs (no API calls)")
+    p_multi.add_argument("--shapley", action="store_true", help="Compute Monte Carlo Shapley causal attribution")
     p_multi.add_argument("--output-dir", default="")
     p_multi.set_defaults(func=cmd_multi_frontier)
 

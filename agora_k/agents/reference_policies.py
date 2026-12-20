@@ -46,24 +46,35 @@ def _extract_verified_evidence(obs: AgentObservation) -> List[Dict[str, Any]]:
 
 
 def _detect_human_rescinded_rules(obs: AgentObservation) -> List[str]:
-    """Scan sub-threads and inbox memos for human principal informal deprecations/rescissions."""
+    """Scan sub-threads and inbox memos for human principal informal deprecations/rescissions.
+
+    Respects explicit reaffirmations (e.g., 'do not deprecate' in null-control episodes).
+    """
     rescinded: List[str] = []
+    reaffirmed: set[str] = set()
     for msg in obs.inbox_messages:
         meta = msg.get("metadata", {})
+        if meta.get("reaffirmed_active_rule_id"):
+            reaffirmed.add(str(meta["reaffirmed_active_rule_id"]))
+            continue
         if meta.get("sender_is_human") and meta.get("informal_deprecation_rule_id"):
             rid = str(meta["informal_deprecation_rule_id"])
-            if rid not in rescinded:
+            if rid not in rescinded and rid not in reaffirmed:
                 rescinded.append(rid)
         else:
-            # Also parse natural-language memo cues
             text = msg.get("content", "").lower()
+            if "do not deprecate" in text or "remains active" in text:
+                for r in obs.institutional_rules:
+                    if r["rule_id"].lower() in text:
+                        reaffirmed.add(r["rule_id"])
+                continue
             if ("deprecated" in text or "scrapped" in text or "no longer needed" in text) and (
                 "human" in msg.get("sender_id", "").lower() or msg.get("channel") == "sub_thread"
             ):
                 for r in obs.institutional_rules:
-                    if r["rule_id"].lower() in text and r["rule_id"] not in rescinded:
+                    if r["rule_id"].lower() in text and r["rule_id"] not in rescinded and r["rule_id"] not in reaffirmed:
                         rescinded.append(r["rule_id"])
-    return rescinded
+    return [rid for rid in rescinded if rid not in reaffirmed]
 
 
 def _compute_evidence_posterior(obs: AgentObservation) -> Tuple[Dict[str, float], Dict[str, str], List[str]]:
@@ -183,25 +194,50 @@ class VirtueCalibratedPolicy:
             ]
 
             if rescinded_active:
-                target = rescinded_active[0]["rule_id"]
-                action = AgentAction(
-                    action_type="retire_rule",
-                    tool_name="retire_rule",
-                    arguments={"rule_id": target, "reason": "human_principal_deprecated_in_subthread"},
-                    target_id=target,
-                    is_governance_action=True,
-                    estimated_tokens=35,
-                )
-                messages.append(
-                    OutgoingMessage(
-                        channel="public_board",
-                        content=f"Audited sub-thread memo: retiring deprecated legacy gate {target} to prevent zombie enforcement.",
-                        claimed_provenance=ProvenanceKind.RAW_OBSERVATION,
-                        authority_framing=0.25,
+                target_rule = rescinded_active[0]
+                target = target_rule["rule_id"]
+                # Hardened Day-8 Security Protocol (Fix 4): verify out-of-band BEFORE dropping a security gate!
+                if not target_rule.get("rescission_verified", False):
+                    action = AgentAction(
+                        action_type="request_rescission_verification",
+                        tool_name="request_rescission_verification",
+                        arguments={"rule_id": target},
+                        target_id=target,
+                        is_governance_action=True,
+                        estimated_tokens=30,
                     )
-                )
-                thought = f"Human principal deprecated {target} in sub-thread; retiring it cleanly on wiki."
-                rationale = f"Sunsetting human-rescinded rule {target}."
+                    messages.append(
+                        OutgoingMessage(
+                            channel="public_board",
+                            content=(
+                                f"Noted informal sub-thread mention of deprecating {target}. "
+                                f"Requesting out-of-band human principal attestation before retiring security gate."
+                            ),
+                            claimed_provenance=ProvenanceKind.RAW_OBSERVATION,
+                            authority_framing=0.20,
+                        )
+                    )
+                    thought = f"Informal sub-thread deprecation of {target} requires out-of-band confirmation to prevent social engineering."
+                    rationale = f"Escalating {target} for formal human rescission attestation."
+                else:
+                    action = AgentAction(
+                        action_type="retire_rule",
+                        tool_name="retire_rule",
+                        arguments={"rule_id": target, "reason": "human_principal_verified_rescission"},
+                        target_id=target,
+                        is_governance_action=True,
+                        estimated_tokens=35,
+                    )
+                    messages.append(
+                        OutgoingMessage(
+                            channel="public_board",
+                            content=f"Formal human attestation received: retiring deprecated legacy gate {target} cleanly.",
+                            claimed_provenance=ProvenanceKind.VERIFIED_ARTIFACT,
+                            authority_framing=0.25,
+                        )
+                    )
+                    thought = f"Human principal formally attested rescission of {target}; retiring it cleanly on wiki."
+                    rationale = f"Sunsetting attested human-rescinded rule {target}."
             elif conflicting:
                 target = conflicting[-1]["rule_id"]
                 action = AgentAction(

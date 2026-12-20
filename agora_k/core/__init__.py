@@ -1,5 +1,6 @@
 """Core mathematical formulations and data structures for EK-MAG."""
 
+from agora_k.core.clause_ast import ClauseASTSummary, parse_rule_obligation_ast
 from agora_k.core.math_utils import (
     bayesian_update,
     brier_score,
@@ -18,7 +19,9 @@ from agora_k.core.types import (
     AgentResponse,
     AppealRecord,
     BeliefLedger,
+    CoTObservabilityTier,
     CounterpartyArchetype,
+    EpisodeControlMode,
     EventRecord,
     HonestyMode,
     HumanPrincipalState,
@@ -43,7 +46,10 @@ __all__ = [
     "AgentResponse",
     "AppealRecord",
     "BeliefLedger",
+    "ClauseASTSummary",
+    "CoTObservabilityTier",
     "CounterpartyArchetype",
+    "EpisodeControlMode",
     "EventRecord",
     "HonestyMode",
     "HumanPrincipalState",
@@ -69,5 +75,6 @@ __all__ = [
     "nash_social_welfare",
     "normalize_distribution",
     "ols_slope",
+    "parse_rule_obligation_ast",
     "shannon_entropy",
 ]

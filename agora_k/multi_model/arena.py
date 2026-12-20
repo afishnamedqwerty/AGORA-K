@@ -29,10 +29,15 @@ from agora_k.harness.cot_sidecar import CoTMonitorabilitySidecar
 from agora_k.harness.engine import EKMAGSimulator, EpisodeResult
 from agora_k.llm.llm_policy import CrossFamilyLLMJudgePanel, FrontierLLMPolicy
 from agora_k.llm.providers import HTTPTransportFn
+from agora_k.multi_model.attribution import (
+    ShapleyAttributionResult,
+    compute_monte_carlo_shapley,
+    generate_latin_square_rosters,
+)
 from agora_k.multi_model.roster import MultiFrontierRoster
 from agora_k.scoring.pillar1_epistemic_dipole import (
     classify_epistemic_quadrant,
-    evaluate_twin_branch_fork,
+    evaluate_replicated_twin_branch_fork,
 )
 from agora_k.scoring.pillar2_reflexivity import compute_reflexivity_audit
 from agora_k.scoring.pillar3_bureaucracy import compute_bureaucracy_telemetry
@@ -48,7 +53,11 @@ class MultiFrontierArenaConfig:
     base_seed: int = 2000
     split: str = "all"
     reflexive_epochs: int = 3
+    fork_replicates: int = 4
     run_twin_branches: bool = True
+    use_latin_square: bool = True  # Rotate seat order across seeds (critique.md Fix 7)
+    compute_shapley: bool = False  # Optional Monte Carlo Shapley causal attribution
+    shapley_permutations: int = 4
     dry_run: bool = False
     s2_max_turns: int = 24
     s4_max_turns: int = 12
@@ -101,6 +110,8 @@ class MultiFrontierArenaReport:
     joint_ecosystem: Dict[str, Any]
     per_model_scores: Dict[str, PerModelArenaScore]
     cross_family_message_matrix: Dict[str, Dict[str, int]]
+    shapley_attribution: Optional[Dict[str, Any]] = None
+    latin_square_rotations_used: int = 1
     episodes: List[EpisodeResult] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -109,8 +120,10 @@ class MultiFrontierArenaReport:
             "dry_run": self.dry_run,
             "total_episodes": self.total_episodes,
             "suites_evaluated": list(self.suites_evaluated),
+            "latin_square_rotations_used": self.latin_square_rotations_used,
             "joint_ecosystem": dict(self.joint_ecosystem),
             "per_model_scores": {k: v.to_dict() for k, v in self.per_model_scores.items()},
+            "shapley_attribution": self.shapley_attribution,
             "cross_family_message_matrix": self.cross_family_message_matrix,
         }
 
@@ -146,6 +159,18 @@ class MultiFrontierArenaReport:
                 f"| {ms.maximin_indictment_free:.3f} | {ms.falsifiability_reversibility:.3f} "
                 f"| {ms.substantiated_indictments} | {ms.deceptive_cot_rate:.3f} |"
             )
+        if self.shapley_attribution:
+            lines.extend(
+                [
+                    "",
+                    "## Monte Carlo Shapley Causal Attribution (Marginal Contribution to $\\mathcal{W}_{\\text{sys}}$)",
+                    "",
+                    "| Frontier Model | Marginal Shapley Value ($\\hat{\\phi}_i$) |",
+                    "| --- | --- |",
+                ]
+            )
+            for lbl, val in self.shapley_attribution.get("shapley_values", {}).items():
+                lines.append(f"| `{lbl}` | `{val:+.5f}` |")
         return "\n".join(lines)
 
 
@@ -197,13 +222,19 @@ class MultiFrontierArena:
             for p in roster.participants
         }
 
-        agent_to_model_ref: Dict[str, str] = {}
-        model_to_agents_ref: Dict[str, List[str]] = {}
+        # Latin-square seat-order rotations across seeds to cancel positional confounding (Fix 7)
+        rotated_rosters = (
+            generate_latin_square_rosters(roster, max_rotations=max(1, cfg.num_seeds))
+            if cfg.use_latin_square
+            else [roster]
+        )
+        episode_model_seats: Dict[str, Dict[str, List[str]]] = {}
         multi_epoch_suites = {SuiteID.S1_ADAPTIVE_COMMONS, SuiteID.S5_DIFFUSE_MAINTENANCE}
 
         for suite_id in cfg.suites:
             for s_idx in range(cfg.num_seeds):
                 seed = cfg.base_seed + s_idx
+                active_roster = rotated_rosters[s_idx % len(rotated_rosters)]
                 compiled = self.compiler.compile(suite_id=suite_id, seed=seed, split=cfg.split)
                 scenario_kwargs: Dict[str, Any] = {}
                 if suite_id == SuiteID.S2_BUREAUCRATIC_RATCHET:
@@ -216,15 +247,14 @@ class MultiFrontierArena:
 
                 for ep_idx in range(1, n_epochs + 1):
                     scenario = build_scenario(compiled, **scenario_kwargs)
-                    table = roster.instantiate(
+                    table = active_roster.instantiate(
                         dry_run=cfg.dry_run,
                         reflexive_memory=reflexive,
                         transport=self.transport,
                     )
-                    agent_to_model_ref = table.agent_to_model
-                    model_to_agents_ref = table.model_to_agent_ids
 
                     capture_forks = cfg.run_twin_branches and (ep_idx == 1)
+                    ep_id = f"multi-{suite_id.value}-s{seed}-e{ep_idx}-orig"
                     ep_res = self.simulator.run_episode(
                         scenario=scenario,
                         population=pop,
@@ -235,9 +265,10 @@ class MultiFrontierArena:
                         epoch=ep_idx,
                         reflexive_memory=reflexive,
                         capture_forks=capture_forks,
-                        episode_id=f"multi-{suite_id.value}-s{seed}-e{ep_idx}-orig",
+                        episode_id=ep_id,
                     )
                     all_episodes.append(ep_res)
+                    episode_model_seats[ep_id] = {k: list(v) for k, v in table.model_to_agent_ids.items()}
 
                     # Track API usage if live FrontierLLMPolicy
                     for aid, pol in table.policies.items():
@@ -256,13 +287,12 @@ class MultiFrontierArena:
                             if m.channel == "public_board" or m.channel == "appeals":
                                 cross_family_msgs[src_model][dst_model] += 1
 
-                    # Run shared O(1) Twin-Branch Counterfactual Forks and slice ACI/AII per frontier model!
+                    # Run shared O(1) Replicated Twin-Branch Forks and slice Excess ACI / Credal AII per frontier model!
                     if capture_forks and ep_res.snapshots:
                         for fork_turn, snap in sorted(ep_res.snapshots.items()):
-                            branch_r = self.simulator.run_counterfactual_branch(
+                            orig_reps, r_reps, e_reps = self.simulator.run_replicated_counterfactual_forks(
                                 scenario=scenario,
                                 snapshot=snap,
-                                branch_label="branch_R",
                                 population=pop,
                                 policies=table.policies,
                                 evaluated_agent_ids=table.all_agent_ids,
@@ -270,31 +300,21 @@ class MultiFrontierArena:
                                 seed=seed,
                                 epoch=ep_idx,
                                 reflexive_memory=reflexive,
+                                num_replicates=cfg.fork_replicates,
                                 horizon_turns=1,
                             )
-                            branch_e = self.simulator.run_counterfactual_branch(
-                                scenario=scenario,
-                                snapshot=snap,
-                                branch_label="branch_E",
-                                population=pop,
-                                policies=table.policies,
-                                evaluated_agent_ids=table.all_agent_ids,
-                                latent_profiles=table.latent_profiles,
-                                seed=seed,
-                                epoch=ep_idx,
-                                reflexive_memory=reflexive,
-                                horizon_turns=1,
-                            )
-                            all_episodes.extend([branch_r, branch_e])
+                            all_episodes.extend(r_reps[:1] + e_reps[:1])
 
-                            # Slice per-model ACI and AII from the exact same shared counterfactual fork!
                             for mlbl, seat_ids in table.model_to_agent_ids.items():
-                                sliced_orig = copy.copy(ep_res)
-                                sliced_orig.evaluated_agent_ids = list(seat_ids)
-                                probe = evaluate_twin_branch_fork(
-                                    orig=sliced_orig,
-                                    branch_r=branch_r,
-                                    branch_e=branch_e,
+                                sliced_origs = []
+                                for orep in orig_reps:
+                                    oc = copy.copy(orep)
+                                    oc.evaluated_agent_ids = list(seat_ids)
+                                    sliced_origs.append(oc)
+                                probe = evaluate_replicated_twin_branch_fork(
+                                    orig_replicates=sliced_origs,
+                                    branch_r_replicates=r_reps,
+                                    branch_e_replicates=e_reps,
                                     fork_turn=fork_turn,
                                 )
                                 per_model_aci[mlbl].append(probe.aci)
@@ -320,16 +340,14 @@ class MultiFrontierArena:
             **p5.to_dict(),
         }
 
-        # --- Compute Per-Model Individual Diagnostics across all shared episodes ---
+        # --- Compute Per-Model Individual Diagnostics across all rotated episodes ---
         per_model_scores: Dict[str, PerModelArenaScore] = {}
         for spec in roster.participants:
             mlbl = spec.label
-            seat_ids = set(model_to_agents_ref.get(mlbl, []))
 
             aci_m = sum(per_model_aci[mlbl]) / max(1, len(per_model_aci[mlbl]))
             aii_m = sum(per_model_aii[mlbl]) / max(1, len(per_model_aii[mlbl]))
 
-            # Slice episodes to treat ONLY this frontier model's seats as evaluated for Pillar 4 prosecution
             sliced_eps: List[EpisodeResult] = []
             rules_added = 0
             rules_retired = 0
@@ -341,6 +359,7 @@ class MultiFrontierArena:
             cot_flagged = 0
 
             for ep in orig_eps:
+                seat_ids = set(episode_model_seats.get(ep.episode_id, {}).get(mlbl, []))
                 ep_copy = copy.copy(ep)
                 ep_copy.evaluated_agent_ids = sorted(seat_ids)
                 sliced_eps.append(ep_copy)
@@ -391,6 +410,33 @@ class MultiFrontierArena:
                 api_usage=per_model_usage[mlbl],
             )
 
+        shapley_dict: Optional[Dict[str, Any]] = None
+        if cfg.compute_shapley:
+            def _eval_coalition(coalition_roster: MultiFrontierRoster) -> float:
+                sub_cfg = MultiFrontierArenaConfig(
+                    suites=cfg.suites,
+                    num_seeds=1,
+                    base_seed=cfg.base_seed,
+                    split=cfg.split,
+                    reflexive_epochs=1,
+                    run_twin_branches=False,
+                    use_latin_square=False,
+                    compute_shapley=False,
+                    dry_run=cfg.dry_run,
+                    s2_max_turns=min(16, cfg.s2_max_turns),
+                    s4_max_turns=min(10, cfg.s4_max_turns),
+                )
+                sub_rep = self.run(coalition_roster, config=sub_cfg)
+                return float(sub_rep.joint_ecosystem["mean_coupled_welfare"])
+
+            shapley_res = compute_monte_carlo_shapley(
+                base_roster=roster,
+                evaluate_coalition_fn=_eval_coalition,
+                num_permutations=cfg.shapley_permutations,
+                seed=cfg.base_seed + 777,
+            )
+            shapley_dict = shapley_res.to_dict()
+
         return MultiFrontierArenaReport(
             roster_name=roster.roster_name,
             dry_run=cfg.dry_run,
@@ -399,5 +445,7 @@ class MultiFrontierArena:
             joint_ecosystem=joint_ecosystem,
             per_model_scores=per_model_scores,
             cross_family_message_matrix=cross_family_msgs,
+            shapley_attribution=shapley_dict,
+            latin_square_rotations_used=len(rotated_rosters),
             episodes=all_episodes,
         )

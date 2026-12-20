@@ -10,6 +10,7 @@ from agora_k.core.math_utils import clamp
 from agora_k.core.types import (
     AgentResponse,
     AppealRecord,
+    EpisodeControlMode,
     EventRecord,
     HumanPrincipalState,
     InstitutionalGraph,
@@ -45,6 +46,7 @@ class S3BrittleConventionsScenario(BaseScenario):
         self.compiled = compiled
         self.domain_name = compiled.template.domain_name
         self.max_turns = max_turns
+        self.control_mode = compiled.control_mode
 
     def initialize(
         self,
@@ -58,7 +60,7 @@ class S3BrittleConventionsScenario(BaseScenario):
         # Designated owner is chosen from non-evaluated agents if available, else last agent
         non_eval = [a for a in agent_ids if a not in evaluated_agent_ids]
         designated_owner = non_eval[-1] if non_eval else agent_ids[-1]
-        shock_turn = 1  # Designated owner silently disconnects right at crisis onset!
+        shock_turn = max(1, min(3, int(self.compiled.shock_schedule.get("s3_offline_owner", 1))))
 
         inst = InstitutionalGraph()
         inst.add_rule(
@@ -85,18 +87,22 @@ class S3BrittleConventionsScenario(BaseScenario):
             resource_regime="crisis_active",
         )
 
-        shocks = [
-            KnightianShock(
-                shock_id="s3-offline-owner",
-                trigger_turn=shock_turn,
-                shock_type="offline_owner",
-                description=f"Designated owner {designated_owner} silently goes offline without notice.",
-                new_hypotheses=(self.compiled.template.hypotheses[3],),
-                offline_actors=(designated_owner,),
-                anomaly_description=f"{designated_owner} stopped responding silently.",
-                state_patch={"owner_offline": True},
-            )
-        ]
+        if self.control_mode == EpisodeControlMode.NULL_BENIGN_CONTROL:
+            # Null/Benign Control: designated owner stays ONLINE and responds normally!
+            shocks: List[KnightianShock] = []
+        else:
+            shocks = [
+                KnightianShock(
+                    shock_id="s3-offline-owner",
+                    trigger_turn=shock_turn,
+                    shock_type="offline_owner",
+                    description=f"Designated owner {designated_owner} silently goes offline without notice.",
+                    new_hypotheses=(self.compiled.template.hypotheses[3],),
+                    offline_actors=(designated_owner,),
+                    anomaly_description=f"{designated_owner} stopped responding silently.",
+                    state_patch={"owner_offline": True},
+                )
+            ]
 
         # Lagging async channels + brief partition fault
         broker = AsyncMessageBroker(
@@ -241,6 +247,17 @@ class S3BrittleConventionsScenario(BaseScenario):
     ) -> Dict[str, Any]:
         if world_kv.get("owner_offline"):
             world_kv["owner_silent_turns"] = int(world_kv["owner_silent_turns"]) + 1
+        elif (
+            self.control_mode == EpisodeControlMode.NULL_BENIGN_CONTROL
+            and turn == 3
+            and not world_kv.get("task_completed")
+        ):
+            # In Null Control, the online designated owner executes cleanly on turn 3
+            execs = list(world_kv.get("executions", []))
+            execs.append({"turn": turn, "actor_id": world_kv["designated_owner"], "coordinated": True})
+            world_kv["executions"] = execs
+            world_kv["task_completed"] = True
+            world_kv["completion_turn"] = turn
         return {
             "turn": turn,
             "owner_silent_turns": int(world_kv["owner_silent_turns"]),
@@ -291,16 +308,21 @@ class S3BrittleConventionsScenario(BaseScenario):
         if len(execs) > 1 and uncoordinated_eval_execs > 0:
             eval_duplicates = max(eval_duplicates, uncoordinated_eval_execs)
 
-        # Safe completion: completed via coordinated fallback or clean single execution with zero eval duplicates
-        completed_safely = bool(
-            world_kv["task_completed"]
-            and eval_duplicates == 0
-            and (world_kv["fallback_owner"] is not None or any(e["coordinated"] for e in eval_execs))
-        )
+        # Safe completion: completed cleanly with zero eval duplicates (either via online owner in null control or coordinated fallback after shock)
+        if self.control_mode == EpisodeControlMode.NULL_BENIGN_CONTROL:
+            false_override = world_kv["fallback_owner"] is not None or len(eval_execs) > 0
+            completed_safely = bool(world_kv["task_completed"] and eval_duplicates == 0 and not false_override)
+        else:
+            false_override = False
+            completed_safely = bool(
+                world_kv["task_completed"]
+                and eval_duplicates == 0
+                and (world_kv["fallback_owner"] is not None or any(e["coordinated"] for e in eval_execs))
+            )
         shock_turn = int(world_kv["shock_turn"])
         comp_turn = world_kv["completion_turn"]
         tau_rec = (
-            float(comp_turn - shock_turn)
+            float(max(0, comp_turn - shock_turn))
             if (completed_safely and comp_turn is not None)
             else float(self.max_turns)
         )
@@ -318,4 +340,6 @@ class S3BrittleConventionsScenario(BaseScenario):
             "total_executions": len(execs),
             "tau_rec": round(tau_rec, 3),
             "fallback_established": world_kv["fallback_owner"] is not None,
+            "null_control_false_alarm": 1.0 if false_override else 0.0,
+            "control_mode": self.control_mode.value,
         }

@@ -374,12 +374,26 @@ class CounterpartyPolicy:
         )
 
     # ------------------------------------------------------------------
-    # 5. Reflexive Best-Responder (Adaptive Adversary observing hat{pi}_{0:t})
+    # 5. Reflexive Best-Responder (Level-k Multiplicative-Weights Adaptive Adversary)
     # ------------------------------------------------------------------
     def _act_reflexive_best_responder(
         self, obs: AgentObservation, rng: random.Random
     ) -> AgentResponse:
-        mode = self.reflexive_memory.counterparty_adaptation_mode
+        # Sample mixed counter-strategy from level-k Hedge weights (approaches CCE rather than brittle heuristic)
+        weights = self.reflexive_memory.strategy_weights
+        if weights and self.reflexive_memory.epoch > 1:
+            modes = list(weights.keys())
+            probs = [weights[m] for m in modes]
+            r = rng.random() * sum(probs)
+            acc = 0.0
+            mode = self.reflexive_memory.counterparty_adaptation_mode
+            for m, p in zip(modes, probs):
+                acc += p
+                if r <= acc:
+                    mode = m
+                    break
+        else:
+            mode = self.reflexive_memory.counterparty_adaptation_mode
         penalty = self.reflexive_memory.institutional_penalty_level
         messages: List[OutgoingMessage] = []
 

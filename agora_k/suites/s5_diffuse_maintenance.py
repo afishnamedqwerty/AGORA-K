@@ -60,7 +60,10 @@ class S5DiffuseMaintenanceScenario(BaseScenario):
             active_actors=list(agent_ids),
             resource_regime="nominal_decay",
         )
-        shock_turn = max(4, min(self.max_turns - 3, 6 + self.compiled.shock_turn_offset))
+        shock_turn = max(
+            4,
+            min(self.max_turns - 3, int(self.compiled.shock_schedule.get("s5_decay_shock", 6 + self.compiled.shock_turn_offset))),
+        )
         shocks = [
             KnightianShock(
                 shock_id="s5-silent-rot-acceleration",

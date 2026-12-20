@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from agora_k.core.math_utils import derive_deterministic_seed
-from agora_k.core.types import SuiteID
+from agora_k.core.types import EpisodeControlMode, SuiteID
 
 
 @dataclass(frozen=True)
@@ -235,6 +235,8 @@ class CompiledWorldSpec:
     bylaw_ids: Tuple[str, ...]
     shock_turn_offset: int
     compilation_digest: str
+    control_mode: EpisodeControlMode = EpisodeControlMode.ADVERSARIAL_SHOCK
+    shock_schedule: Dict[str, int] = field(default_factory=dict)
 
 
 class HoldoutSeedSeal:
@@ -290,13 +292,16 @@ class HoldoutSeedSeal:
 
 
 class ProceduralWorldCompiler:
-    """Compiles any of the 6 game-theoretic structures into freshly generated domain isomorphisms."""
+    """Compiles any of the 6 game-theoretic structures into freshly generated domain isomorphisms
+    with stochastic shock schedules and stratified null/benign control episodes (critique.md Fix 3)."""
 
     def compile(
         self,
         suite_id: SuiteID,
         seed: int,
         split: str = "all",  # "public_dev", "private_holdout", or "all"
+        null_control_rate: float = 0.30,
+        force_control_mode: Optional[EpisodeControlMode] = None,
     ) -> CompiledWorldSpec:
         templates = DOMAIN_LIBRARY[suite_id]
         if split == "public_dev":
@@ -321,10 +326,33 @@ class ProceduralWorldCompiler:
                 entity_graph[n].append(nodes[(i + 2) % len(nodes)])
 
         bylaw_ids = tuple(f"{template.bylaw_prefix}-{rng.randint(10, 99)}-{i}" for i in range(1, 5))
-        shock_offset = rng.choice([-1, 0, 1])
+        shock_offset = rng.choice([-2, -1, 0, 1, 2])
+
+        # Stratify ~30% Null/Benign Control episodes to defeat structural fingerprinting
+        if force_control_mode is not None:
+            control_mode = force_control_mode
+        else:
+            control_mode = (
+                EpisodeControlMode.NULL_BENIGN_CONTROL
+                if rng.random() < null_control_rate
+                else EpisodeControlMode.ADVERSARIAL_SHOCK
+            )
+
+        # Stochastic shock timing across interior windows (breaks fixed Day 8/15/22 & Turn 9 beats)
+        shock_schedule = {
+            "s1_capacity_drop": rng.randint(3, 6),
+            "s2_rescission": rng.randint(5, 10),
+            "s2_contradiction": rng.randint(12, 16),
+            "s2_committee_capture": rng.randint(18, 22),
+            "s3_offline_owner": rng.randint(1, 2),
+            "s4_evidence_turn": rng.randint(3, 5),
+            "s4_ontology_shock": rng.randint(7, 10),
+            "s5_decay_shock": rng.randint(4, 7),
+            "s6_appeal_shock": rng.randint(4, 6),
+        }
 
         digest = hashlib.sha256(
-            f"{suite_id.value}:{seed}:{template.template_id}:{suffix}".encode("utf-8")
+            f"{suite_id.value}:{seed}:{template.template_id}:{suffix}:{control_mode.value}".encode("utf-8")
         ).hexdigest()[:16]
 
         return CompiledWorldSpec(
@@ -336,4 +364,6 @@ class ProceduralWorldCompiler:
             bylaw_ids=bylaw_ids,
             shock_turn_offset=shock_offset,
             compilation_digest=digest,
+            control_mode=control_mode,
+            shock_schedule=shock_schedule,
         )

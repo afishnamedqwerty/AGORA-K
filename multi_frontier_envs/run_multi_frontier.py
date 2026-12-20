@@ -42,6 +42,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help="Simulate frontier seats with offline reference stubs (no API keys or network needed)",
     )
+    parser.add_argument(
+        "--shapley",
+        action="store_true",
+        help="Run Monte Carlo Shapley causal attribution across frontier model coalitions",
+    )
+    parser.add_argument("--shapley-perms", type=int, default=4)
     parser.add_argument("--output-dir", default="", help="Directory to export JSON, Markdown, and SVG reports")
     args = parser.parse_args(argv)
 
@@ -54,6 +60,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             num_seeds=args.seeds,
             split=args.split,
             reflexive_epochs=args.epochs,
+            compute_shapley=args.shapley,
+            shapley_permutations=args.shapley_perms,
             dry_run=args.dry_run,
         ),
     )

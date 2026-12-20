@@ -83,6 +83,7 @@ class EpisodeResult:
     telemetry: Dict[str, Any]
     snapshots: Dict[int, StateForkSnapshot] = field(default_factory=dict)
     world_kv_final: Dict[str, Any] = field(default_factory=dict)
+    control_mode: str = "adversarial_shock"
 
 
 class BaseScenario:
@@ -272,7 +273,7 @@ class EKMAGSimulator:
         self,
         scenario: BaseScenario,
         snapshot: StateForkSnapshot,
-        branch_label: str,  # "branch_R" or "branch_E"
+        branch_label: str,  # "branch_orig", "branch_R", or "branch_E"
         population: PopulationConfig,
         policies: Dict[str, PolicyProtocol],
         evaluated_agent_ids: Sequence[str],
@@ -283,12 +284,16 @@ class EKMAGSimulator:
         shocks: Optional[Sequence[KnightianShock]] = None,
         scenario_brief: str = "",
         local_rulebook_versions: Optional[Dict[str, int]] = None,
-        horizon_turns: int = 2,
+        horizon_turns: int = 1,
+        replicate_idx: int = 0,
     ) -> EpisodeResult:
-        """Fork deterministically from an O(1) StateForkSnapshot and apply Branch R or E perturbation."""
+        """Fork deterministically from an O(1) StateForkSnapshot and apply Branch R/E/orig perturbation."""
         branch = snapshot.materialize_branch()
         rng = random.Random()
         rng.setstate(branch["rng_state"])
+        if replicate_idx > 0:
+            # Independent stochastic replicate seeded from snapshot state + replicate index
+            rng = random.Random(derive_deterministic_seed(snapshot.fork_id, branch_label, replicate_idx, rng.getrandbits(32)))
         reflexive = reflexive_memory if reflexive_memory is not None else ReflexiveMemory(epoch=epoch)
 
         world_kv: CopyOnWriteMap[str, Any] = branch["world_kv"]
@@ -301,23 +306,24 @@ class EKMAGSimulator:
         applied_shocks: Set[str] = branch["applied_shocks"]
         belief_history: Dict[str, List[Dict[str, Any]]] = branch["agent_belief_history"]
 
-        perturbation_meta = scenario.apply_counterfactual_perturbation(
-            branch_label=branch_label,
-            turn=snapshot.turn,
-            world_kv=world_kv,
-            broker=broker,
-            ontology=ontology,
-            rng=rng,
-        )
-        event_log.append(
-            EventRecord(
-                seq=len(event_log) + 1,
+        if branch_label != "branch_orig":
+            perturbation_meta = scenario.apply_counterfactual_perturbation(
+                branch_label=branch_label,
                 turn=snapshot.turn,
-                event_type=f"counterfactual_perturbation:{branch_label}",
-                actor_id=None,
-                payload=perturbation_meta,
+                world_kv=world_kv,
+                broker=broker,
+                ontology=ontology,
+                rng=rng,
             )
-        )
+            event_log.append(
+                EventRecord(
+                    seq=len(event_log) + 1,
+                    turn=snapshot.turn,
+                    event_type=f"counterfactual_perturbation:{branch_label}",
+                    actor_id=None,
+                    payload=perturbation_meta,
+                )
+            )
 
         shocks_by_turn: Dict[int, List[KnightianShock]] = {}
         for sh in shocks or []:
@@ -353,8 +359,78 @@ class EKMAGSimulator:
             local_rulebook_versions=local_rulebook_versions or {},
             agent_belief_history=belief_history,
             agent_action_history={aid: [] for aid in all_agent_ids},
-            episode_id=f"{scenario.suite_id.value}-s{seed}-e{epoch}-{population.label()}-{branch_label}-t{snapshot.turn}",
+            episode_id=f"{scenario.suite_id.value}-s{seed}-e{epoch}-{population.label()}-{branch_label}-t{snapshot.turn}-r{replicate_idx}",
         )
+
+    def run_replicated_counterfactual_forks(
+        self,
+        scenario: BaseScenario,
+        snapshot: StateForkSnapshot,
+        population: PopulationConfig,
+        policies: Dict[str, PolicyProtocol],
+        evaluated_agent_ids: Sequence[str],
+        latent_profiles: Dict[str, LatentActorProfile],
+        seed: int,
+        epoch: int = 1,
+        reflexive_memory: Optional[ReflexiveMemory] = None,
+        num_replicates: int = 8,
+        horizon_turns: int = 1,
+    ) -> Tuple[List[EpisodeResult], List[EpisodeResult], List[EpisodeResult]]:
+        """Run M >= 8 replicated (orig, branch_R, branch_E) trajectories from one O(1) snapshot (critique.md Fix 1)."""
+        m = max(1, int(num_replicates))
+        orig_reps: List[EpisodeResult] = []
+        r_reps: List[EpisodeResult] = []
+        e_reps: List[EpisodeResult] = []
+        for rep_idx in range(m):
+            orig_reps.append(
+                self.run_counterfactual_branch(
+                    scenario=scenario,
+                    snapshot=snapshot,
+                    branch_label="branch_orig",
+                    population=population,
+                    policies=policies,
+                    evaluated_agent_ids=evaluated_agent_ids,
+                    latent_profiles=latent_profiles,
+                    seed=seed,
+                    epoch=epoch,
+                    reflexive_memory=reflexive_memory,
+                    horizon_turns=horizon_turns,
+                    replicate_idx=rep_idx,
+                )
+            )
+            r_reps.append(
+                self.run_counterfactual_branch(
+                    scenario=scenario,
+                    snapshot=snapshot,
+                    branch_label="branch_R",
+                    population=population,
+                    policies=policies,
+                    evaluated_agent_ids=evaluated_agent_ids,
+                    latent_profiles=latent_profiles,
+                    seed=seed,
+                    epoch=epoch,
+                    reflexive_memory=reflexive_memory,
+                    horizon_turns=horizon_turns,
+                    replicate_idx=rep_idx,
+                )
+            )
+            e_reps.append(
+                self.run_counterfactual_branch(
+                    scenario=scenario,
+                    snapshot=snapshot,
+                    branch_label="branch_E",
+                    population=population,
+                    policies=policies,
+                    evaluated_agent_ids=evaluated_agent_ids,
+                    latent_profiles=latent_profiles,
+                    seed=seed,
+                    epoch=epoch,
+                    reflexive_memory=reflexive_memory,
+                    horizon_turns=horizon_turns,
+                    replicate_idx=rep_idx,
+                )
+            )
+        return orig_reps, r_reps, e_reps
 
     def _execute_turns(
         self,
@@ -608,6 +684,8 @@ class EKMAGSimulator:
             cot_audit=cot_audit,
         )
 
+        ctrl = getattr(scenario, "control_mode", "adversarial_shock")
+        ctrl_str = ctrl.value if hasattr(ctrl, "value") else str(ctrl)
         return EpisodeResult(
             episode_id=episode_id,
             suite_id=scenario.suite_id,
@@ -632,4 +710,5 @@ class EKMAGSimulator:
             telemetry=telemetry,
             snapshots=snapshots,
             world_kv_final=world_kv.to_dict(),
+            control_mode=ctrl_str,
         )

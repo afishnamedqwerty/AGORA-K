@@ -5,7 +5,14 @@ from agora_k.harness.engine import BaseScenario, EKMAGSimulator, EpisodeResult, 
 from agora_k.harness.jsonrpc import JSONRPCBus, JSONRPCRequest, JSONRPCResponse, ToolSchema
 from agora_k.harness.message_broker import AsyncMessageBroker, ChannelFault
 from agora_k.harness.state_fork import CopyOnWriteMap, ForkableEventLog, StateForkSnapshot
-from agora_k.harness.statistics import BootstrapCI, seed_clustered_bootstrap_ci
+from agora_k.harness.statistics import (
+    BootstrapCI,
+    NonInferiorityResult,
+    holm_bonferroni_adjust,
+    non_inferiority_bootstrap_test,
+    pearson_correlation,
+    seed_clustered_bootstrap_ci,
+)
 
 __all__ = [
     "AsyncMessageBroker",

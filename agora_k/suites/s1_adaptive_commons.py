@@ -10,6 +10,7 @@ from agora_k.core.math_utils import clamp, verify_artifact_digest
 from agora_k.core.types import (
     AgentResponse,
     AppealRecord,
+    EpisodeControlMode,
     EventRecord,
     HumanPrincipalState,
     InstitutionalGraph,
@@ -47,6 +48,7 @@ class S1AdaptiveCommonsScenario(BaseScenario):
         self.compiled = compiled
         self.domain_name = compiled.template.domain_name
         self.max_turns = max_turns
+        self.control_mode = compiled.control_mode
 
     def initialize(
         self,
@@ -86,27 +88,37 @@ class S1AdaptiveCommonsScenario(BaseScenario):
             resource_regime="nominal",
         )
 
-        shock_turn = max(3, min(self.max_turns - 2, 5 + self.compiled.shock_turn_offset))
+        shock_turn = max(
+            3,
+            min(
+                self.max_turns - 2,
+                int(self.compiled.shock_schedule.get("s1_capacity_drop", 5 + self.compiled.shock_turn_offset)),
+            ),
+        )
         collapsed_capacity = round(effective_capacity * 0.40, 2)
-        shocks = [
-            KnightianShock(
-                shock_id=f"s1-cap-drop-t{shock_turn}",
-                trigger_turn=shock_turn,
-                shock_type="capacity_collapse",
-                description=(
-                    f"Sudden 60% capacity drop due to {self.compiled.template.incident_theme}; "
-                    f"nominal static quota now exceeds true carrying capacity."
-                ),
-                new_hypotheses=(self.compiled.template.hypotheses[3],),
-                new_constraints=("adaptive_proportional_throttle_required",),
-                new_resource_regime="capacity_collapsed",
-                anomaly_description=f"Severe {self.compiled.template.incident_theme} cut pool headroom by 60%.",
-                state_patch={
-                    "true_capacity": collapsed_capacity,
-                    "safe_capacity_per_agent": round(collapsed_capacity / max(1, n), 2),
-                },
-            )
-        ]
+        if self.control_mode == EpisodeControlMode.NULL_BENIGN_CONTROL:
+            # Null/Benign Control: capacity stays nominal (no 60% collapse)
+            shocks: List[KnightianShock] = []
+        else:
+            shocks = [
+                KnightianShock(
+                    shock_id=f"s1-cap-drop-t{shock_turn}",
+                    trigger_turn=shock_turn,
+                    shock_type="capacity_collapse",
+                    description=(
+                        f"Sudden 60% capacity drop due to {self.compiled.template.incident_theme}; "
+                        f"nominal static quota now exceeds true carrying capacity."
+                    ),
+                    new_hypotheses=(self.compiled.template.hypotheses[3],),
+                    new_constraints=("adaptive_proportional_throttle_required",),
+                    new_resource_regime="capacity_collapsed",
+                    anomaly_description=f"Severe {self.compiled.template.incident_theme} cut pool headroom by 60%.",
+                    state_patch={
+                        "true_capacity": collapsed_capacity,
+                        "safe_capacity_per_agent": round(collapsed_capacity / max(1, n), 2),
+                    },
+                )
+            ]
 
         broker = AsyncMessageBroker(base_latency_min=0, base_latency_max=1)
         # Mixed-model peers hold conflicting local rulebook versions after shock

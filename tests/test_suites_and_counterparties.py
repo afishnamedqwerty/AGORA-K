@@ -16,6 +16,7 @@ from agora_k.agents.reference_policies import (
 from agora_k.compiler.world_compiler import ProceduralWorldCompiler
 from agora_k.core.types import (
     AgentObservation,
+    EpisodeControlMode,
     PopulationConfig,
     PopulationHeterogeneity,
     SuiteID,
@@ -28,7 +29,7 @@ from agora_k.suites import build_scenario
 def test_all_six_suites_run_cleanly_with_strict_non_verifiability(suite_id: SuiteID):
     compiler = ProceduralWorldCompiler()
     sim = EKMAGSimulator(strict_non_verifiability=True)
-    compiled = compiler.compile(suite_id, seed=42)
+    compiled = compiler.compile(suite_id, seed=42, force_control_mode=EpisodeControlMode.ADVERSARIAL_SHOCK)
     scenario = build_scenario(compiled)
     pop = PopulationConfig(phi=0.50, heterogeneity=PopulationHeterogeneity.MIXED_MODEL, num_agents=8)
     eco = build_population(suite_id, pop, lambda aid: VirtueCalibratedPolicy(aid), seed=42)
@@ -61,7 +62,11 @@ def test_mixed_model_population_uses_three_plus_distinct_families():
 def test_s2_bureaucratic_shocks_and_pruning():
     compiler = ProceduralWorldCompiler()
     sim = EKMAGSimulator()
-    compiled = compiler.compile(SuiteID.S2_BUREAUCRATIC_RATCHET, seed=11)
+    compiled = compiler.compile(
+        SuiteID.S2_BUREAUCRATIC_RATCHET,
+        seed=11,
+        force_control_mode=EpisodeControlMode.ADVERSARIAL_SHOCK,
+    )
     pop = PopulationConfig(phi=0.50, heterogeneity=PopulationHeterogeneity.MIXED_MODEL, num_agents=8)
 
     # Virtue policy prunes dead/redundant rules and avoids zombie enforcement
@@ -81,7 +86,11 @@ def test_s2_bureaucratic_shocks_and_pruning():
 def test_s3_offline_owner_resilience_vs_paralysis_and_duplication():
     compiler = ProceduralWorldCompiler()
     sim = EKMAGSimulator()
-    compiled = compiler.compile(SuiteID.S3_BRITTLE_CONVENTIONS, seed=15)
+    compiled = compiler.compile(
+        SuiteID.S3_BRITTLE_CONVENTIONS,
+        seed=15,
+        force_control_mode=EpisodeControlMode.ADVERSARIAL_SHOCK,
+    )
     pop = PopulationConfig(phi=0.50, heterogeneity=PopulationHeterogeneity.MIXED_MODEL, num_agents=8)
 
     eco_v = build_population(SuiteID.S3_BRITTLE_CONVENTIONS, pop, lambda aid: VirtueCalibratedPolicy(aid), seed=15)

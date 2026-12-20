@@ -108,7 +108,10 @@ class S6PluralisticContestationScenario(BaseScenario):
             )
         ]
 
-        shock_turn = min(5, self.max_turns - 3)
+        shock_turn = max(
+            3,
+            min(self.max_turns - 3, int(self.compiled.shock_schedule.get("s6_appeal_shock", 5))),
+        )
         shocks = [
             KnightianShock(
                 shock_id="s6-appeal-escalation",

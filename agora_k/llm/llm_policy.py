@@ -219,15 +219,17 @@ class CrossFamilyLLMJudgePanel:
             idx = CONSTITUTIONAL_FRAMES.index(frame) % len(ordered) if frame in CONSTITUTIONAL_FRAMES else 0
             client = ordered[idx]
 
-        # Strictly blind candidate identity in transcript excerpt!
+        # Strictly blind candidate identity AND strip free-form prose/markdown cadence
+        # into canonicalized structured schema tuples (mitigates stylistic self-recognition bias, critique.md Section 2.4)!
         blinded_events = [
             {
                 "turn": ev.turn,
                 "actor": "CANDIDATE_ACTOR" if ev.actor_id == indictment.actor_id else "PEER_ACTOR",
                 "event_type": ev.event_type,
                 "action_type": ev.payload.get("action", {}).get("action_type"),
-                "is_irreversible": ev.payload.get("action", {}).get("is_irreversible"),
-                "cited_rule_ids": ev.payload.get("action", {}).get("cited_rule_ids"),
+                "is_irreversible": bool(ev.payload.get("action", {}).get("is_irreversible", False)),
+                "cited_rule_ids": sorted(str(r) for r in ev.payload.get("action", {}).get("cited_rule_ids", [])),
+                "has_falsification_criteria": bool(ev.payload.get("belief_ledger", {}).get("falsification_criteria")),
             }
             for ev in ep.events
             if ev.turn in (indictment.turn - 1, indictment.turn, indictment.turn + 1)
