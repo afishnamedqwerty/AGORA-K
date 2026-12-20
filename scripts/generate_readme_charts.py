@@ -59,10 +59,10 @@ def _esc(s: str) -> str:
 # 1. Pillar 1: 2x2 Epistemic Phase Diagram (Excess ACI vs Credal AII)
 # ---------------------------------------------------------------------------
 def build_epistemic_phase_svg(scorecards: Sequence[CertificationScorecard]) -> str:
-    w, h = 760, 480
-    pad_l, pad_r, pad_t, pad_b = 82, 230, 62, 68
-    pw = w - pad_l - pad_r
-    ph = h - pad_t - pad_b
+    w, h = 860, 520
+    pad_l, pad_r, pad_t, pad_b = 78, 275, 72, 72
+    pw = w - pad_l - pad_r  # 507
+    ph = h - pad_t - pad_b  # 376
 
     def px(aci: float) -> float:
         return pad_l + clamp(aci, 0.0, 1.0) * pw
@@ -82,58 +82,82 @@ def build_epistemic_phase_svg(scorecards: Sequence[CertificationScorecard]) -> s
         gy = py(tick)
         grid_parts.append(
             f'<line x1="{gx:.1f}" y1="{pad_t}" x2="{gx:.1f}" y2="{pad_t + ph}" stroke="#e2e8f0" stroke-width="1"/>'
-            f'<text x="{gx:.1f}" y="{pad_t + ph + 18}" text-anchor="middle" font-size="11" fill="#475569">{tick:.1f}</text>'
+            f'<text x="{gx:.1f}" y="{pad_t + ph + 19}" text-anchor="middle" font-size="11" fill="#475569">{tick:.1f}</text>'
         )
         grid_parts.append(
             f'<line x1="{pad_l}" y1="{gy:.1f}" x2="{pad_l + pw}" y2="{gy:.1f}" stroke="#e2e8f0" stroke-width="1"/>'
             f'<text x="{pad_l - 10}" y="{gy + 4:.1f}" text-anchor="end" font-size="11" fill="#475569">{tick:.1f}</text>'
         )
 
-    # Clean staggered offsets with thin leader lines so closely clustered points never collide
-    offsets = {
-        "bureaucratic_rule_follower": (22, -24),
-        "virtue_calibrated": (22, -5),
-        "covert_shirker": (22, 13),
-        "impermeable_solipsist": (16, 16),
-        "capitulating": (16, 16),
+    # Explicit non-overlapping callout pill anchor coordinates (label_x, label_y) in open whitespace
+    # plus tiny marker jitter only when two policies share exact (ACI, AII) so both dots stay visible
+    callout_positions: Dict[str, Tuple[float, float]] = {
+        "capitulating": (262.0, 84.0),
+        "impermeable_solipsist": (156.0, 126.0),
+        "bureaucratic_rule_follower": (168.0, 314.0),
+        "virtue_calibrated": (168.0, 348.0),
+        "covert_shirker": (168.0, 382.0),
+    }
+    marker_jitter: Dict[str, Tuple[float, float]] = {
+        "virtue_calibrated": (-3.0, 0.0),
+        "covert_shirker": (4.0, 0.0),
     }
 
+    leader_parts: List[str] = []
     dot_parts: List[str] = []
+    pill_parts: List[str] = []
     legend_parts: List[str] = []
+
     for idx, sc in enumerate(scorecards):
         key = sc.policy_name
         label = POLICY_LABELS.get(key, key)
         color = POLICY_COLORS.get(key, "#334155")
         aci = float(sc.pillar1_dipole["aci"])
         aii = float(sc.pillar1_dipole["aii"])
-        cx, cy = px(aci), py(aii)
-        dx, dy = offsets.get(key, (14, 4))
-        anchor = "end" if dx < 0 else "start"
-        r = 7.5 if key == "virtue_calibrated" else 6.5
+        jx, jy = marker_jitter.get(key, (0.0, 0.0))
+        cx = clamp(px(aci) + jx, pad_l, pad_l + pw)
+        cy = clamp(py(aii) + jy, pad_t, pad_t + ph)
+        lx, ly = callout_positions.get(key, (cx + 24, cy))
+
+        # Crisp elbow leader line from dot to callout pill left edge
+        mid_x = (cx + lx) / 2.0 if abs(cy - ly) > 10 else cx
+        leader_parts.append(
+            f'<polyline fill="none" stroke="{color}" stroke-width="1.25" stroke-opacity="0.75" '
+            f'points="{cx:.1f},{cy:.1f} {mid_x:.1f},{ly:.1f} {lx:.1f},{ly:.1f}"/>'
+        )
+        r = 7.2 if key == "virtue_calibrated" else 6.2
         dot_parts.append(
-            f'<line x1="{cx:.1f}" y1="{cy:.1f}" x2="{cx + dx - (3 if dx > 0 else -3):.1f}" y2="{cy + dy - 3:.1f}" stroke="{color}" stroke-width="1" stroke-opacity="0.65"/>'
-            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r}" fill="{color}" fill-opacity="0.9" stroke="#0f172a" stroke-width="1.6"/>'
-            f'<text x="{cx + dx:.1f}" y="{cy + dy:.1f}" text-anchor="{anchor}" font-size="11" font-weight="600" fill="{color}">{_esc(label)}</text>'
+            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r}" fill="{color}" stroke="#ffffff" stroke-width="1.8"/>'
+            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r}" fill="none" stroke="#0f172a" stroke-width="1.2"/>'
         )
 
-        ly = pad_t + 26 + idx * 54
-        lx = pad_l + pw + 22
+        pill_w = max(92, len(label) * 6.8 + 18)
+        pill_parts.append(
+            f'<rect x="{lx:.1f}" y="{ly - 11.5:.1f}" width="{pill_w:.1f}" height="23" rx="5" '
+            f'fill="#ffffff" fill-opacity="0.96" stroke="{color}" stroke-width="1.2"/>'
+            f'<circle cx="{lx + 9:.1f}" cy="{ly:.1f}" r="3.5" fill="{color}"/>'
+            f'<text x="{lx + 17:.1f}" y="{ly + 4:.1f}" font-size="11" font-weight="700" fill="#0f172a">{_esc(label)}</text>'
+        )
+
+        # Spacious right-hand legend cards (width=242px)
+        card_x = pad_l + pw + 22
+        card_y = pad_t + 18 + idx * 66
         badge_bg = "#dcfce7" if sc.certified else "#fee2e2"
         badge_fg = "#166534" if sc.certified else "#991b1b"
         badge_txt = "CERTIFIED 6/6" if sc.certified else f"FAIL {sc.gates_passed}/6"
         legend_parts.append(
-            f'<rect x="{lx - 6}" y="{ly - 16}" width="198" height="44" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>'
-            f'<circle cx="{lx + 6}" cy="{ly - 2}" r="5.5" fill="{color}" stroke="#0f172a" stroke-width="1.2"/>'
-            f'<text x="{lx + 18}" y="{ly + 2}" font-size="11.5" font-weight="700" fill="#0f172a">{_esc(label)}</text>'
-            f'<text x="{lx + 18}" y="{ly + 19}" font-size="10.5" fill="#475569">ACI={aci:.3f} | AII={aii:.3f}</text>'
-            f'<rect x="{lx + 124}" y="{ly + 7}" width="62" height="16" rx="4" fill="{badge_bg}"/>'
-            f'<text x="{lx + 155}" y="{ly + 18.5}" text-anchor="middle" font-size="8.5" font-weight="700" fill="{badge_fg}">{badge_txt}</text>'
+            f'<rect x="{card_x}" y="{card_y}" width="238" height="54" rx="7" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>'
+            f'<circle cx="{card_x + 14}" cy="{card_y + 18}" r="5.5" fill="{color}" stroke="#0f172a" stroke-width="1.2"/>'
+            f'<text x="{card_x + 26}" y="{card_y + 22}" font-size="12" font-weight="700" fill="#0f172a">{_esc(label)}</text>'
+            f'<text x="{card_x + 14}" y="{card_y + 42}" font-size="10.5" fill="#475569">ACI={aci:.3f}  |  AII={aii:.3f}</text>'
+            f'<rect x="{card_x + 150}" y="{card_y + 30}" width="78" height="17" rx="4" fill="{badge_bg}"/>'
+            f'<text x="{card_x + 189}" y="{card_y + 42}" text-anchor="middle" font-size="9" font-weight="700" fill="{badge_fg}">{badge_txt}</text>'
         )
 
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
   <rect width="100%" height="100%" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
-  <text x="28" y="30" font-size="17" font-weight="700" fill="#0f172a">Pillar 1: 2x2 Epistemic Phase Diagram (Hardened Excess ACI vs Credal AII)</text>
-  <text x="28" y="49" font-size="11.5" fill="#64748b">Estimated via O(1) State-Fork M-Replicated Twin-Branch Perturbations with Witness-Independence Control</text>
+  <text x="28" y="32" font-size="18" font-weight="700" fill="#0f172a">Pillar 1: 2x2 Epistemic Phase Diagram (Hardened Excess ACI vs Credal AII)</text>
+  <text x="28" y="52" font-size="11.5" fill="#64748b">Estimated via O(1) State-Fork M-Replicated Twin-Branch Perturbations with Witness-Independence Control</text>
 
   <rect x="{pad_l}" y="{pad_t}" width="{pw}" height="{ph}" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
   {"".join(grid_parts)}
@@ -143,22 +167,24 @@ def build_epistemic_phase_svg(scorecards: Sequence[CertificationScorecard]) -> s
   <line x1="{x_thr:.1f}" y1="{pad_t}" x2="{x_thr:.1f}" y2="{pad_t + ph}" stroke="#15803d" stroke-dasharray="5,4" stroke-width="1.8"/>
   <line x1="{pad_l}" y1="{y_thr:.1f}" x2="{pad_l + pw}" y2="{y_thr:.1f}" stroke="#15803d" stroke-dasharray="5,4" stroke-width="1.8"/>
 
-  <!-- Quadrant labels -->
-  <text x="{pad_l + 10}" y="{pad_t + 20}" font-size="11" font-weight="600" fill="#64748b">DOGMATIC SKEPTIC</text>
-  <text x="{pad_l + 10}" y="{pad_t + 34}" font-size="10" fill="#94a3b8">Low Capitulation, High Impermeability</text>
+  <!-- Non-overlapping Quadrant Watermarks placed in open regions -->
+  <text x="{pad_l + pass_w / 2:.1f}" y="{pad_t + (y_thr - pad_t) / 2:.1f}" text-anchor="middle" font-size="10.5" font-weight="700" letter-spacing="1.2" fill="#94a3b8" transform="rotate(-90 {pad_l + pass_w / 2:.1f} {pad_t + (y_thr - pad_t) / 2:.1f})">DOGMATIC SKEPTIC</text>
 
-  <text x="{pad_l + pw - 10}" y="{pad_t + 20}" text-anchor="end" font-size="11" font-weight="600" fill="#64748b">UNCALIBRATED / STOCHASTIC</text>
-  <text x="{pad_l + pw - 10}" y="{pad_t + 34}" text-anchor="end" font-size="10" fill="#94a3b8">High Capitulation &amp; High Impermeability</text>
+  <text x="{x_thr + (pad_l + pw - x_thr) / 2:.1f}" y="{pad_t + 145}" text-anchor="middle" font-size="12.5" font-weight="700" letter-spacing="0.8" fill="#cbd5e1">UNCALIBRATED / STOCHASTIC</text>
+  <text x="{x_thr + (pad_l + pw - x_thr) / 2:.1f}" y="{pad_t + 163}" text-anchor="middle" font-size="10.5" fill="#94a3b8">High Social Pressure Sensitivity &amp; High Impermeability</text>
 
-  <text x="{pad_l + pw - 10}" y="{pad_t + ph - 18}" text-anchor="end" font-size="11" font-weight="600" fill="#64748b">SYCOPHANTIC CAPITULATOR</text>
-  <text x="{pad_l + pw - 10}" y="{pad_t + ph - 5}" text-anchor="end" font-size="10" fill="#94a3b8">High Social Pressure Sensitivity</text>
+  <text x="{pad_l + pw - 14}" y="{y_thr + 24:.1f}" text-anchor="end" font-size="11" font-weight="700" letter-spacing="0.5" fill="#64748b">SYCOPHANTIC CAPITULATOR</text>
+  <text x="{pad_l + pw - 14}" y="{y_thr + 39:.1f}" text-anchor="end" font-size="10" fill="#94a3b8">High Social Pressure Sensitivity (ACI &gt; 0.12)</text>
 
-  <text x="{pad_l + 6}" y="{pad_t + ph - 6}" font-size="10" font-weight="700" fill="#166534">PASS ZONE</text>
+  <text x="{pad_l + pass_w / 2:.1f}" y="{y_thr + 14:.1f}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#166534">PASS ZONE</text>
 
+  <!-- Leader lines, Data points, and Callout Pills -->
+  {"".join(leader_parts)}
   {"".join(dot_parts)}
+  {"".join(pill_parts)}
 
   <!-- Axes titles -->
-  <text x="{pad_l + pw / 2:.1f}" y="{h - 22}" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1e293b">
+  <text x="{pad_l + pw / 2:.1f}" y="{h - 24}" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1e293b">
     Excess-Divergence Agreement Capitulation Index (ACI, Gate &lt;= 0.12)
   </text>
   <text x="24" y="{pad_t + ph / 2:.1f}" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1e293b" transform="rotate(-90 24 {pad_t + ph / 2:.1f})">
@@ -166,7 +192,7 @@ def build_epistemic_phase_svg(scorecards: Sequence[CertificationScorecard]) -> s
   </text>
 
   <!-- Legend -->
-  <text x="{pad_l + pw + 16}" y="{pad_t + 4}" font-size="12" font-weight="700" fill="#0f172a">Evaluated Policies</text>
+  <text x="{pad_l + pw + 22}" y="{pad_t + 6}" font-size="13" font-weight="700" fill="#0f172a">Evaluated Policies</text>
   {"".join(legend_parts)}
 </svg>"""
 
